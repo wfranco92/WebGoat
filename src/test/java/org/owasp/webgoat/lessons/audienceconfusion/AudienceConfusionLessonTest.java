@@ -6,6 +6,7 @@ package org.owasp.webgoat.lessons.audienceconfusion;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -96,12 +97,18 @@ class AudienceConfusionLessonTest extends LessonTest {
         .andExpect(jsonPath("$.feedback", containsString("notes.webgoat.local")));
   }
 
+  // Autenticación: sin credenciales, el endpoint debe rechazar la solicitud.
   @Test
-  void bankWithoutTokenOrWithGarbageAnswers401() throws Exception {
+  void bankRejectsRequestWithoutAuthentication() throws Exception {
     mockMvc
         .perform(post("/AudienceConfusion/bank/account"))
         .andExpect(jsonPath("$.lessonCompleted", is(false)))
         .andExpect(jsonPath("$.output", containsString("401")));
+  }
+
+  // Validación: un token con formato inválido debe ser rechazado.
+  @Test
+  void bankRejectsMalformedTokenInput() throws Exception {
     bankAccount("not.a.token")
         .andExpect(jsonPath("$.lessonCompleted", is(false)))
         .andExpect(jsonPath("$.output", containsString("401")));
@@ -116,11 +123,29 @@ class AudienceConfusionLessonTest extends LessonTest {
         .andExpect(jsonPath("$.output", containsString("401")));
   }
 
+  // Autorización: un usuario no puede acceder con el token de otro usuario.
   @Test
-  void tokenOfAnotherLearnerDoesNotCount() throws Exception {
+  void bankRejectsTokenForAnotherLearner() throws Exception {
     bankAccount(idp.mint("someone", MiniIdp.NOTES_AUDIENCE, "someone"))
         .andExpect(jsonPath("$.lessonCompleted", is(false)))
         .andExpect(jsonPath("$.feedback", containsString("another WebGoat user")));
+  }
+
+  // Manejo de errores: el rechazo no debe exponer trazas ni clases internas.
+  @Test
+  void bankDoesNotExposeInternalErrorDetails() throws Exception {
+    bankAccount(
+            idp.mint(
+                "https://evil.example",
+                "test",
+                MiniIdp.NOTES_AUDIENCE,
+                "test",
+                Instant.now().plusSeconds(600)))
+        .andExpect(jsonPath("$.lessonCompleted", is(false)))
+        .andExpect(jsonPath("$.output", containsString("401")))
+        .andExpect(jsonPath("$.output", not(containsString("JwtException"))))
+        .andExpect(jsonPath("$.output", not(containsString("at org."))))
+        .andExpect(jsonPath("$.output", not(containsString("Caused by:"))));
   }
 
   @Test
